@@ -18,11 +18,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ffmpeg \
         python3 python3-pip python3-aiohttp python3-yaml \
         fonts-liberation fonts-noto-core fonts-noto-color-emoji \
-        procps tini openbox \
+        procps tini openbox libatomic1 \
     && wget -qO- https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor > /usr/share/keyrings/google.gpg \
     && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
     && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
-    && pip3 install --no-cache-dir --break-system-packages playwright \
+    && pip3 install --no-cache-dir --break-system-packages playwright==1.66.0 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -f -g 100 users \
     && useradd -u 99 -g 100 -M -d /tmp/home -s /usr/sbin/nologin tuner || true

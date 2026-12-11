@@ -27,6 +27,7 @@ jobs:
           pip install -q aiohttp pyyaml playwright
           python3 tests/test_watchdog.py
           python3 tests/test_http.py
+          python3 tests/test_recorder.py
 
       - uses: docker/setup-buildx-action@v3
 

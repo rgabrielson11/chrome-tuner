@@ -26,6 +26,7 @@ from playwright.async_api import async_playwright
 
 from guide import Guide
 from notify import Notifier
+import recorder as rec
 from watchdog import Watchdog
 
 # ---------------------------------------------------------------- settings
@@ -55,6 +56,7 @@ GUIDE = None
 WATCHER = None
 NOTIFIER = None
 WATCHDOG = None
+RECORDER = None
 QUEUE_MAX = 400          # ~25 MB of buffered TS per viewer before it's dropped
 READ_SIZE = 188 * 348    # ~64 KB, TS-packet aligned
 W, H = (int(x) for x in RESOLUTION.lower().split("x"))
@@ -808,6 +810,7 @@ code{{background:#f3f3f3;padding:2px 5px;border-radius:4px}}input[type=url]{{wid
 &middot; encoder <code>{st["encoder"]}</code><br>
 <b>Guide:</b> {html.escape(st["station"] or "no station detected yet")}
 {f"&middot; YouTube TV guide fetched {st['guide_age_min']} min ago" if st["guide_age_min"] is not None else ""}</p>
+{recorder_html()}
 <h2>Channel lock</h2>
 {lock_html}
 <h2>Emby setup</h2>
@@ -867,6 +870,40 @@ async def api_status(request):
     return web.json_response(TUNER.status())
 
 
+async def api_recorder(request):
+    """GET: gap-filler status. POST: start a scan now."""
+    if RECORDER is None:
+        return web.json_response({"enabled": False}, status=404 if request.method == "POST" else 200)
+    if request.method == "POST":
+        RECORDER.trigger()
+        if request.content_type == "application/x-www-form-urlencoded":
+            raise web.HTTPFound("/")
+    return web.json_response(RECORDER.status())
+
+
+def recorder_html():
+    if RECORDER is None:
+        return ""
+    st = RECORDER.status()
+    cur = st["current"]
+    now = (f"recording <b>{html.escape(cur['episode'])}</b> ({cur['version'].upper()}) since {cur['started']}"
+           if cur else "idle")
+    rows = "".join(
+        f"<tr><td>{html.escape(h['time'])}</td><td>{html.escape(h['episode'])}</td>"
+        f"<td>{html.escape(h.get('version', '').upper())}</td><td>{html.escape(h['result'])}"
+        + (f": {html.escape(h['error'])}" if h.get("error") else "") + "</td></tr>"
+        for h in st["history"])
+    shows = ", ".join(html.escape(v["title"] or k) + ("" if v["found"] else " (not on YouTube TV)")
+                      for k, v in st["shows"].items())
+    return (f"<h2>Gap filler</h2><p><b>Status:</b> {now} &middot; queue {st['queue']} &middot; "
+            f"{st['recorded']} imported, {st['failed']} failed &middot; last scan {st['last_scan'] or 'not yet'}"
+            + (f"<br><b>Last error:</b> {html.escape(st['last_error'])}" if st["last_error"] else "")
+            + "</p><form method='post' action='/api/recorder'><button>Scan now</button></form>"
+            + (f"<p style='font-size:13px;color:#555'>Shows: {shows}</p>" if shows else "")
+            + (f"<table><tr><th>When</th><th>Episode</th><th>Source</th><th>Result</th></tr>{rows}</table>"
+               if rows else ""))
+
+
 async def page_watcher(browser):
     """Keep the YouTube TV guide cache fresh (station changes arrive via player responses)."""
     while True:
@@ -894,6 +931,10 @@ async def on_startup(app):
     WATCHDOG.start()
     global WATCHER
     WATCHER = asyncio.create_task(page_watcher(browser))
+    if rec.ENABLED:
+        global RECORDER
+        RECORDER = rec.Recorder(TUNER, browser, NOTIFIER)
+        RECORDER.start()
 
 
 def main():
@@ -903,6 +944,7 @@ def main():
         web.get("/", index),
         web.post("/browse", browse),
         web.get("/api/status", api_status),
+        web.route("*", "/api/recorder", api_recorder),
         web.post("/lock", lock_form),
         web.route("*", "/api/lock", api_lock),
         web.get("/discover.json", discover),
