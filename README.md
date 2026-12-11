@@ -87,6 +87,49 @@ channels:
 | `NVIDIA_VISIBLE_DEVICES` | all | GPU UUID for NVENC |
 | `DEBUG` | | `1` for verbose ffmpeg/Chrome logs |
 
+## Gap filler (recorder)
+
+A second instance with `RECORDER=1` fills in episodes Sonarr is missing,
+from YouTube TV. Don't add that instance to Emby; it uses its own tuner.
+
+Every `RECORDER_INTERVAL` seconds it:
+
+1. asks Sonarr for monitored episodes (in monitored series) that aired more
+   than `RECORDER_GRACE_HOURS` ago and still have no file;
+2. finds each series on YouTube TV (search, cached per series) and, with
+   `RECORDER_AUTO_ADD=1`, adds continuing shows to the YouTube TV library so
+   future airings are recorded there;
+3. matches episodes by title (standard series; YouTube TV's season/episode
+   numbers often differ from TVDB's) or by air date (daily series), using the
+   show page and its season lists;
+4. plays the on-demand version (or the DVR recording if there's no on-demand
+   copy) in the tuner browser and captures it in real time. While an on-demand
+   ad break plays, writing pauses, so on-demand captures come out ad-free;
+   DVR recordings keep their broadcast commercials. A frozen player is nudged,
+   then seeked past, then reloaded and resumed;
+5. joins the segments into an `.mkv` in `RECORDER_DIR` and has Sonarr import it
+   as that exact episode (`ManualImport`, move), with quality
+   `RECORDER_QUALITY` so a normal release can still upgrade it later.
+
+One episode at a time; a capture takes as long as the episode plus its ads.
+Failures retry on later scans (up to `RECORDER_MAX_ATTEMPTS`, then once every
+`RECORDER_RETRY_HOURS`) and send a Pushover alert when it gives up.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `RECORDER` | | `1` to enable |
+| `SONARR_URL` / `SONARR_API_KEY` | | Sonarr API |
+| `RECORDER_DIR` | /recordings | Output folder inside the container |
+| `RECORDER_SONARR_DIR` | = `RECORDER_DIR` | Same folder as Sonarr sees it, if mounted elsewhere |
+| `RECORDER_GRACE_HOURS` | 24 | Wait this long after air for a normal download |
+| `RECORDER_INTERVAL` | 1800 | Seconds between Sonarr scans |
+| `RECORDER_AUTO_ADD` | 1 | Add continuing shows with gaps to the YouTube TV library |
+| `RECORDER_PREFER` | vod | `vod` or `dvr` when both exist |
+| `RECORDER_QUALITY` | WEBRip-720p | Sonarr quality for imports |
+
+Status: the **Gap filler** section of the status page, or `GET /api/recorder`
+(`POST` starts a scan now). State is kept in `/config/recorder.json`.
+
 ## HTTP endpoints
 
 | Path | |
@@ -97,6 +140,7 @@ channels:
 | `/playlist.m3u`, `/epg.xml` | M3U tuner + XMLTV guide |
 | `/api/status` | JSON status (encoder, viewers, station, lock) |
 | `/api/lock` | `GET` lock status; `POST {"locked": true\|false}` or `?locked=1\|0` |
+| `/api/recorder` | Gap-filler status; `POST` to scan now (recorder instances only) |
 
 `examples/home-assistant-package.yaml` turns these into Home Assistant sensors
 and a channel-lock switch.
