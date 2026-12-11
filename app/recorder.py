@@ -45,6 +45,7 @@ AUTO_ADD = os.environ.get("RECORDER_AUTO_ADD", "1").lower() in ("1", "true", "ye
 PREFER = os.environ.get("RECORDER_PREFER", "vod").lower()          # vod | dvr
 QUALITY_NAME = os.environ.get("RECORDER_QUALITY", "WEBRip-720p")
 MAX_ATTEMPTS = int(os.environ.get("RECORDER_MAX_ATTEMPTS", "3"))
+DAILY_HOURS = float(os.environ.get("RECORDER_DAILY_HOURS", "0") or 0)   # 0 = no daily cap
 RETRY_HOURS = float(os.environ.get("RECORDER_RETRY_HOURS", "24"))  # after MAX_ATTEMPTS failures
 UNMATCHED_HOURS = float(os.environ.get("RECORDER_UNMATCHED_HOURS", "24"))  # re-search a show not on YTTV
 STATE_FILE = CONFIG_DIR / "recorder.json"
@@ -341,6 +342,18 @@ def ep_code(series, ep):
     return f"S{ep['seasonNumber']:02d}E{ep['episodeNumber']:02d}"
 
 
+def estimate_seconds(entry, version):
+    """Expected tuner time for a capture: runtime, plus ad breaks for on-demand."""
+    length = (entry or {}).get("length") or ((version.get("minutes") or 30) * 60)
+    return length * (1.3 if version.get("kind") == "vod" else 1.0)
+
+
+def cap_allows(used, estimate, cap_hours=None):
+    """True if a capture of `estimate` seconds fits in today's cap (cap 0 = unlimited)."""
+    cap = DAILY_HOURS if cap_hours is None else cap_hours
+    return cap <= 0 or used + estimate <= cap * 3600
+
+
 # ---------------------------------------------------------------- capture timeline
 class Timeline:
     """Intervals (monotonic time) during which the page showed the wanted content.
@@ -533,6 +546,7 @@ class Recorder:
         self.last_scan = None
         self.last_error = None
         self.queue_len = 0
+        self.capped = False
         self.task = None
         self.wake = asyncio.Event()
 
@@ -545,7 +559,18 @@ class Recorder:
         d.setdefault("shows", {})
         d.setdefault("episodes", {})
         d.setdefault("history", [])
+        d.setdefault("usage", {})
         return d
+
+    def used_today(self):
+        return self.state["usage"].get(date.today().isoformat(), 0.0)
+
+    def _add_usage(self, secs):
+        today = date.today().isoformat()
+        u = self.state["usage"]
+        u[today] = u.get(today, 0.0) + secs
+        keep = sorted(u)[-14:]
+        self.state["usage"] = {k: u[k] for k in keep}
 
     def _save(self):
         try:
@@ -570,6 +595,9 @@ class Recorder:
             "last_error": self.last_error,
             "recorded": sum(1 for e in eps.values() if e.get("result") == "imported"),
             "failed": sum(1 for e in eps.values() if e.get("result") == "failed"),
+            "today_hours": round(self.used_today() / 3600, 2),
+            "daily_cap_hours": DAILY_HOURS,
+            "capped": self.capped,
             "shows": {k: {"title": v.get("title"), "found": bool(v.get("browseId")), "added": v.get("added")}
                       for k, v in self.state["shows"].items()},
             "history": self.state["history"][:20],
@@ -580,8 +608,9 @@ class Recorder:
             log.error("recorder: SONARR_URL and SONARR_API_KEY are required - recorder disabled")
             return
         OUT_DIR.mkdir(parents=True, exist_ok=True)
-        log.info("recorder: on (grace %gh, scan every %gs, prefer %s, auto-add %s, output %s -> Sonarr %s)",
-                 GRACE_HOURS, INTERVAL, PREFER, AUTO_ADD, OUT_DIR, SONARR_DIR)
+        log.info("recorder: on (grace %gh, scan every %gs, prefer %s, auto-add %s, daily cap %s, output %s -> Sonarr %s)",
+                 GRACE_HOURS, INTERVAL, PREFER, AUTO_ADD, f"{DAILY_HOURS:g}h" if DAILY_HOURS > 0 else "none",
+                 OUT_DIR, SONARR_DIR)
         self.task = asyncio.create_task(self._loop())
 
     def trigger(self):
@@ -769,10 +798,18 @@ class Recorder:
                 self.last_scan = datetime.now().isoformat(timespec="seconds")
                 self.queue_len = len(jobs)
                 log.info("recorder: scan done, %d episode(s) to record", len(jobs))
+                self.capped = False
                 for i, job in enumerate(jobs):
                     self.queue_len = len(jobs) - i
+                    est = estimate_seconds(job[2], job[3])
+                    if not cap_allows(self.used_today(), est):
+                        self.capped = True
+                        log.info("recorder: daily cap reached (%.1f of %g h used) - %d episode(s) wait for tomorrow",
+                                 self.used_today() / 3600, DAILY_HOURS, len(jobs) - i)
+                        break
                     await self.record(*job)
-                self.queue_len = 0
+                else:
+                    self.queue_len = 0
             except Exception as e:  # noqa: BLE001
                 self.last_error = str(e)
                 log.warning("recorder: %s", e)
@@ -807,8 +844,12 @@ class Recorder:
         work = OUT_DIR / ".work" / eid
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True, exist_ok=True)
+        started = time.monotonic()
         try:
-            secs, expected = await self.capture(version, work, name)
+            try:
+                secs, expected = await self.capture(version, work, name)
+            finally:
+                self._add_usage(time.monotonic() - started)     # tuner time counts, success or not
             final = OUT_DIR / (safe_name(f"{series['title']} - {ep_code(series, ep)} - {ep.get('title') or ''}")
                                + f" [YTTV {version['kind'].upper()}].mkv")
             await self.join(work, final)

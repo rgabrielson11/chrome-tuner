@@ -897,6 +897,9 @@ def recorder_html():
                       for k, v in st["shows"].items())
     return (f"<h2>Gap filler</h2><p><b>Status:</b> {now} &middot; queue {st['queue']} &middot; "
             f"{st['recorded']} imported, {st['failed']} failed &middot; last scan {st['last_scan'] or 'not yet'}"
+            + (f"<br><b>Today:</b> {st['today_hours']:.1f} of {st['daily_cap_hours']:g} h"
+               + (" &middot; cap reached, resumes tomorrow" if st["capped"] else "")
+               if st["daily_cap_hours"] > 0 else "")
             + (f"<br><b>Last error:</b> {html.escape(st['last_error'])}" if st["last_error"] else "")
             + "</p><form method='post' action='/api/recorder'><button>Scan now</button></form>"
             + (f"<p style='font-size:13px;color:#555'>Shows: {shows}</p>" if shows else "")

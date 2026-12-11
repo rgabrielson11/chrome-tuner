@@ -141,6 +141,17 @@ def test_segment_writer_syncs_and_splits():
     assert sizes[1] == 3 * 188
 
 
+def test_daily_cap():
+    vod = {"kind": "vod", "minutes": 21}
+    dvr = {"kind": "dvr", "minutes": 36}
+    assert abs(r.estimate_seconds({"length": 1305}, vod) - 1305 * 1.3) < 1e-6
+    assert r.estimate_seconds({"length": None}, dvr) == 36 * 60
+    assert r.cap_allows(0, 1700, cap_hours=4)
+    assert r.cap_allows(4 * 3600 - 1700, 1700, cap_hours=4)
+    assert not r.cap_allows(4 * 3600 - 1699, 1700, cap_hours=4)
+    assert r.cap_allows(10 ** 6, 1700, cap_hours=0)          # 0 = no cap
+
+
 if __name__ == "__main__":
     n = 0
     for name, fn in list(globals().items()):
