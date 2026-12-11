@@ -126,6 +126,7 @@ Failures retry on later scans (up to `RECORDER_MAX_ATTEMPTS`, then once every
 | `RECORDER_AUTO_ADD` | 1 | Add continuing shows with gaps to the YouTube TV library |
 | `RECORDER_PREFER` | vod | `vod` or `dvr` when both exist |
 | `RECORDER_QUALITY` | WEBRip-720p | Sonarr quality for imports |
+| `RECORDER_DAILY_HOURS` | 0 | Most tuner hours per day (ads included); `0` = no cap. A capture only starts if its estimated length still fits today |
 
 Status: the **Gap filler** section of the status page, or `GET /api/recorder`
 (`POST` starts a scan now). State is kept in `/config/recorder.json`.
