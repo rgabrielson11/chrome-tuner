@@ -697,13 +697,13 @@ class Recorder:
             await page.goto(f"{YTTV}/browse/{bid}", wait_until="domcontentloaded", timeout=45000)
             btn = page.locator('[aria-label="Add to library"]').first
             for _ in range(20):
-                if await btn.count() or await page.locator('[aria-label="Added to library"]').count():
+                if await btn.count() or await page.locator('[aria-label^="Added to library"]').count():
                     break
                 await asyncio.sleep(0.5)
             if await btn.count():
                 await btn.click(timeout=10000)
                 await asyncio.sleep(3)
-            ok = await page.locator('[aria-label="Added to library"]').count() > 0
+            ok = await page.locator('[aria-label^="Added to library"]').count() > 0
         finally:
             await self._close_page()
         if ok:
