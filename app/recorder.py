@@ -865,7 +865,7 @@ class Recorder:
         started = time.monotonic()
         expected = None
         begun = False
-        last_pos, last_move = None, time.monotonic()
+        last_pos, last_move, nudges = None, time.monotonic(), 0
         not_ok_since = time.monotonic()
         is_dvr = version["kind"] == "dvr"
         limit = 4 * 3600
@@ -908,16 +908,33 @@ class Recorder:
                 pos = (s["cur"] - s["sS"]) if is_dvr else s["cur"]
                 ended = s["state"] == 0 or (content and pos >= expected - 0.7)
                 ok = content and s["state"] == 1 and s["fs"] and not ended
-                if ok and last_pos is not None and pos < last_pos - 5:
-                    ok = False                           # jumped backwards (restart?) - don't duplicate
+                if content and last_pos is not None and pos < last_pos - 5:
+                    # went backwards (page reloaded / player restarted): resume where we were
+                    ok = False
+                    target = (s["sS"] if is_dvr else 0.0) + last_pos
+                    await page.evaluate(f"() => document.getElementById('movie_player').seekTo({target}, true)")
+                    log.info("recorder: resuming at %ds", int(last_pos))
                 timeline.mark(ok, now)
                 if ok:
                     not_ok_since = now
                     if last_pos is None or abs(pos - last_pos) > 0.2:
-                        last_pos, last_move = pos, now
-                    elif now - last_move > 20:
-                        await page.evaluate("() => document.getElementById('movie_player').playVideo()")
-                        if now - last_move > 120:
+                        last_pos, last_move, nudges = pos, now, 0
+                    else:
+                        frozen = now - last_move
+                        if frozen > 20 and nudges == 0:
+                            nudges = 1
+                            await page.evaluate("() => document.getElementById('movie_player').playVideo()")
+                        elif frozen > 40 and nudges == 1:
+                            nudges = 2                   # e.g. an ad break that never loaded
+                            log.info("recorder: stuck at %ds - seeking past it", int(pos))
+                            await page.evaluate(
+                                f"() => document.getElementById('movie_player').seekTo({s['cur'] + 1.5}, true)")
+                        elif frozen > 70 and nudges == 2:
+                            nudges = 3
+                            log.info("recorder: still stuck at %ds - reloading the page", int(pos))
+                            timeline.mark(False, now)
+                            await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                        elif frozen > 240:
                             raise RuntimeError(f"playback stalled at {int(pos)}s")
                 else:
                     if content and s["state"] == 2:          # paused (e.g. still-watching prompt)
