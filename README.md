@@ -23,7 +23,9 @@ Chrome (Xvfb + PulseAudio + Openbox)  ──►  ffmpeg x11grab + pulse  ──�
 - **Tuning.** When Emby opens the stream, the encoder starts immediately (so
   Emby gets data before its timeout), then the tuner finds the largest playing
   `<video>` on the page (including iframes), unmutes it and makes it
-  fullscreen. 20 s after the last viewer leaves, the encoder stops.
+  fullscreen. The Chrome window itself is also made full screen while
+  streaming, so the toolbar is never captured. 20 s after the last viewer
+  leaves, the encoder stops and the toolbar comes back.
 - **`url: current` channels** capture whatever page is open in the tuner
   browser — pick the channel yourself through noVNC before watching. Channels
   with a fixed URL are navigated to on tune (with optional click selectors).

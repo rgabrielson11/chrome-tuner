@@ -334,6 +334,27 @@ class Browser:
                     continue
         return cands[0] if cands else page
 
+    async def set_window(self, page, want):
+        """Real browser-window state: 'fullscreen' hides Chrome's toolbar from the
+        capture; 'normal' brings it back for picking a channel over noVNC."""
+        cdp = None
+        try:
+            cdp = await asyncio.wait_for(page.context.new_cdp_session(page), 5)
+            w = await asyncio.wait_for(cdp.send("Browser.getWindowForTarget"), 5)
+            is_fs = w["bounds"].get("windowState") == "fullscreen"
+            if is_fs != (want == "fullscreen"):
+                await asyncio.wait_for(cdp.send("Browser.setWindowBounds", {
+                    "windowId": w["windowId"], "bounds": {"windowState": want}}), 5)
+                log.info("browser window: %s", want)
+        except Exception as e:  # noqa: BLE001
+            log.debug("window state: %s", e)
+        finally:
+            if cdp is not None:
+                try:
+                    await asyncio.wait_for(cdp.detach(), 5)
+                except Exception:  # noqa: BLE001
+                    pass
+
     async def exit_fullscreen(self):
         try:
             page = await self.active_page()
@@ -434,7 +455,9 @@ async def drive_channel(browser, ch, is_current):
         state = {}
         while is_current():
             try:
-                await ensure_video(await browser.active_page(), state)
+                page = await browser.active_page()
+                await browser.set_window(page, "fullscreen")
+                await ensure_video(page, state)
             except Exception as e:  # noqa: BLE001
                 log.warning("driver: %s", str(e).splitlines()[0])
                 state = {}
@@ -468,6 +491,7 @@ async def drive_channel(browser, ch, is_current):
                 log.warning("page lost (Chrome restarted?) - reloading channel")
                 page = await browser.goto(ch["url"])
                 state = {}
+            await browser.set_window(page, "fullscreen")
             await ensure_video(page, state)
         except Exception as e:  # noqa: BLE001
             log.warning("driver: %s", str(e).splitlines()[0])
@@ -613,6 +637,10 @@ class Tuner:
             await self.browser.exit_fullscreen()
         else:
             await self.browser.blank()
+        try:
+            await self.browser.set_window(await self.browser.active_page(), "normal")
+        except Exception as e:  # noqa: BLE001
+            log.debug("window restore: %s", e)
 
     async def _start_ffmpeg(self):
         cmd = ffmpeg_cmd(self.encoder)
